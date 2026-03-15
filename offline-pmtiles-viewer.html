@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Offline PMTiles Viewer</title>
+    <!--
+      WICHTIG:
+      Damit dieser Viewer komplett offline läuft, müssen die Bibliotheken lokal vorhanden sein.
+      Lege diese Dateien z. B. in ./vendor/ ab:
+      - vendor/maplibre-gl.css
+      - vendor/maplibre-gl.js
+      - vendor/pmtiles.js
+
+      Download-Quellen (einmalig mit Internet, danach offline nutzen):
+      - https://github.com/maplibre/maplibre-gl-js/releases
+      - https://github.com/protomaps/PMTiles/releases
+    -->
+    <link rel="stylesheet" href="./vendor/maplibre-gl.css" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0f1115;
+        --panel: #151923;
+        --muted: #1f2633;
+        --text: #f2f6ff;
+        --subtle: #b3bfd6;
+        --accent: #6ea8ff;
+        --good: #5cc489;
+        --bad: #ff6e79;
+        --warn: #ffc670;
+        --border: #2d3648;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font-family: Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+
+      #app {
+        display: grid;
+        grid-template-columns: 360px 1fr;
+        grid-template-rows: 100%;
+        height: 100%;
+      }
+
+      #sidebar {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        background: var(--panel);
+        border-right: 1px solid var(--border);
+        padding: 16px;
+        overflow: auto;
+      }
+
+      #map {
+        width: 100%;
+        height: 100%;
+      }
+
+      h1 {
+        font-size: 1.1rem;
+        margin: 0;
+      }
+
+      .card {
+        background: var(--muted);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 12px;
+      }
+
+      .row {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      label {
+        font-size: 0.9rem;
+        color: var(--subtle);
+      }
+
+      input[type='file'],
+      textarea,
+      select,
+      input[type='text'],
+      button {
+        width: 100%;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: #0f131b;
+        color: var(--text);
+        padding: 8px 10px;
+        font-size: 0.95rem;
+      }
+
+      textarea {
+        min-height: 90px;
+        resize: vertical;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      button {
+        cursor: pointer;
+        background: #1a2230;
+      }
+
+      button:hover {
+        border-color: var(--accent);
+      }
+
+      #dropzone {
+        border: 1px dashed var(--border);
+        border-radius: 10px;
+        padding: 14px;
+        text-align: center;
+        color: var(--subtle);
+      }
+
+      #dropzone.dragover {
+        border-color: var(--accent);
+        color: var(--text);
+        background: #172036;
+      }
+
+      .status {
+        font-size: 0.88rem;
+        padding: 8px 10px;
+        border-radius: 8px;
+      }
+
+      .status.info {
+        background: #1f2b41;
+      }
+
+      .status.success {
+        background: rgba(92, 196, 137, 0.15);
+        color: #baf3d3;
+        border: 1px solid rgba(92, 196, 137, 0.45);
+      }
+
+      .status.error {
+        background: rgba(255, 110, 121, 0.12);
+        color: #ffd6d9;
+        border: 1px solid rgba(255, 110, 121, 0.45);
+      }
+
+      .small {
+        font-size: 0.82rem;
+        color: var(--subtle);
+        line-height: 1.45;
+      }
+
+      .two-col {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        background: #0d1219;
+        border: 1px solid #243146;
+        padding: 0 4px;
+        border-radius: 6px;
+      }
+
+      .footer-note {
+        margin-top: auto;
+        font-size: 0.75rem;
+        color: #7f8ba3;
+      }
+
+      @media (max-width: 980px) {
+        #app {
+          grid-template-columns: 1fr;
+          grid-template-rows: auto 1fr;
+        }
+
+        #sidebar {
+          max-height: 50vh;
+          border-right: 0;
+          border-bottom: 1px solid var(--border);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar">
+        <h1>Offline PMTiles Viewer</h1>
+        <div class="small">
+          Lade eine <code>.pmtiles</code>-Datei von deinem Rechner. Keine Server-Uploads.
+        </div>
+
+        <section class="card row">
+          <label for="pmtilesFile">PMTiles-Datei</label>
+          <input id="pmtilesFile" type="file" accept=".pmtiles" />
+          <div id="dropzone">Datei hierher ziehen und loslassen</div>
+        </section>
+
+        <section class="card row">
+          <label for="modeSelect">Darstellungsmodus</label>
+          <select id="modeSelect">
+            <option value="auto" selected>Auto (Vector bevorzugen)</option>
+            <option value="vector">Vector-Layer rendern</option>
+            <option value="raster">Raster-Layer rendern</option>
+          </select>
+
+          <div class="two-col">
+            <div class="row">
+              <label for="initLon">Start-Lon</label>
+              <input id="initLon" type="text" value="8.6821" />
+            </div>
+            <div class="row">
+              <label for="initLat">Start-Lat</label>
+              <input id="initLat" type="text" value="50.1109" />
+            </div>
+          </div>
+
+          <label for="initZoom">Start-Zoom</label>
+          <input id="initZoom" type="text" value="6" />
+
+          <button id="openBtn" type="button">Datei öffnen</button>
+        </section>
+
+        <section class="card row">
+          <label for="styleEditor">Optionales Style-JSON (MapLibre-Style)</label>
+          <textarea id="styleEditor" spellcheck="false">{
+  "version": 8,
+  "sources": {
+    "pm": {
+      "type": "vector",
+      "url": "pmtiles://LOCAL_PM"
+    }
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "type": "background",
+      "paint": { "background-color": "#10151f" }
+    }
+  ]
+}</textarea>
+          <button id="applyStyleBtn" type="button">Custom-Style anwenden</button>
+          <div class="small">
+            Hinweis: Der Platzhalter <code>pmtiles://LOCAL_PM</code> wird automatisch auf die
+            geladene Datei gemappt.
+          </div>
+        </section>
+
+        <section id="statusBox" class="status info">Warte auf Datei...</section>
+
+        <section class="card row">
+          <div class="small">
+            Tipps:
+            <ul>
+              <li>Öffne die HTML-Datei idealerweise über einen lokalen Server (z. B. <code>python -m http.server</code>), nicht per <code>file://</code>.</li>
+              <li>Wenn deine PMTiles Rasterdaten enthält, nutze Modus <b>Raster</b>.</li>
+              <li>Wenn du Layernamen kennst, passe den Style im JSON-Editor an.</li>
+            </ul>
+          </div>
+        </section>
+
+        <div class="footer-note">Lokal/offline ausgelegt • MapLibre + PMTiles</div>
+      </aside>
+
+      <main id="map" aria-label="Kartenansicht"></main>
+    </div>
+
+    <script src="./vendor/maplibre-gl.js"></script>
+    <script src="./vendor/pmtiles.js"></script>
+    <script>
+      (() => {
+        const statusBox = document.getElementById('statusBox');
+        const fileInput = document.getElementById('pmtilesFile');
+        const modeSelect = document.getElementById('modeSelect');
+        const openBtn = document.getElementById('openBtn');
+        const applyStyleBtn = document.getElementById('applyStyleBtn');
+        const styleEditor = document.getElementById('styleEditor');
+        const dropzone = document.getElementById('dropzone');
+
+        const lonInput = document.getElementById('initLon');
+        const latInput = document.getElementById('initLat');
+        const zoomInput = document.getElementById('initZoom');
+
+        let map = null;
+        let objectUrl = null;
+        let protocol = null;
+        let pmtilesInstance = null;
+        let currentPmtilesStyleUrl = null;
+
+        function setStatus(message, type = 'info') {
+          statusBox.className = `status ${type}`;
+          statusBox.textContent = message;
+        }
+
+        function parseNumber(value, fallback) {
+          const n = Number(value);
+          return Number.isFinite(n) ? n : fallback;
+        }
+
+        function ensureLibsPresent() {
+          if (!window.maplibregl) {
+            throw new Error('maplibregl nicht gefunden. Bitte ./vendor/maplibre-gl.js prüfen.');
+          }
+          if (!window.pmtiles || !window.pmtiles.Protocol || !window.pmtiles.PMTiles) {
+            throw new Error('pmtiles-Bibliothek nicht gefunden. Bitte ./vendor/pmtiles.js prüfen.');
+          }
+        }
+
+        function cleanupOldFile() {
+          if (objectUrl) {
+            URL.revokeObjectURL(objectUrl);
+            objectUrl = null;
+          }
+        }
+
+        async function initMapIfNeeded() {
+          if (map) return;
+
+          map = new maplibregl.Map({
+            container: 'map',
+            style: {
+              version: 8,
+              sources: {},
+              layers: [
+                {
+                  id: 'bg',
+                  type: 'background',
+                  paint: { 'background-color': '#10151f' },
+                },
+              ],
+            },
+            center: [parseNumber(lonInput.value, 8.6821), parseNumber(latInput.value, 50.1109)],
+            zoom: parseNumber(zoomInput.value, 6),
+          });
+
+          map.addControl(new maplibregl.NavigationControl(), 'top-right');
+          await new Promise((resolve) => map.once('load', resolve));
+        }
+
+        function createProtocolIfNeeded() {
+          if (protocol) return;
+
+          protocol = new pmtiles.Protocol({ metadata: true });
+          maplibregl.addProtocol('pmtiles', protocol.tile);
+        }
+
+        async function openPMTiles(file) {
+          if (!file) {
+            setStatus('Bitte zuerst eine .pmtiles-Datei auswählen.', 'error');
+            return;
+          }
+
+          try {
+            ensureLibsPresent();
+            await initMapIfNeeded();
+            createProtocolIfNeeded();
+            cleanupOldFile();
+
+            objectUrl = URL.createObjectURL(file);
+            pmtilesInstance = new pmtiles.PMTiles(objectUrl);
+
+            protocol.add(pmtilesInstance);
+            const header = await pmtilesInstance.getHeader();
+            const mode = modeSelect.value;
+
+            const centerLon = parseNumber(lonInput.value, 8.6821);
+            const centerLat = parseNumber(latInput.value, 50.1109);
+            const startZoom = parseNumber(zoomInput.value, header.minZoom ?? 6);
+            map.jumpTo({ center: [centerLon, centerLat], zoom: startZoom });
+
+            const useRaster =
+              mode === 'raster' ||
+              (mode === 'auto' && header.tileType && String(header.tileType).toLowerCase().includes('png'));
+
+            currentPmtilesStyleUrl = `pmtiles://${objectUrl}`;
+            const style = useRaster ? buildRasterStyle(currentPmtilesStyleUrl) : buildSimpleVectorStyle(currentPmtilesStyleUrl);
+            map.setStyle(style);
+
+            map.once('styledata', () => {
+              if (header.minLon !== undefined && header.minLat !== undefined && header.maxLon !== undefined && header.maxLat !== undefined) {
+                map.fitBounds(
+                  [
+                    [header.minLon, header.minLat],
+                    [header.maxLon, header.maxLat],
+                  ],
+                  { padding: 30, duration: 0 }
+                );
+              }
+            });
+
+            setStatus(
+              `Geladen: ${file.name} • Zoom ${header.minZoom}-${header.maxZoom} • ${useRaster ? 'Raster' : 'Vector'}-Modus`,
+              'success'
+            );
+          } catch (error) {
+            console.error(error);
+            setStatus(`Fehler beim Laden: ${error.message}`, 'error');
+          }
+        }
+
+        function buildRasterStyle(pmtilesUrl) {
+          return {
+            version: 8,
+            sources: {
+              pm: {
+                type: 'raster',
+                url: pmtilesUrl,
+                tileSize: 256,
+              },
+            },
+            layers: [
+              {
+                id: 'pm-raster',
+                type: 'raster',
+                source: 'pm',
+                paint: {
+                  'raster-opacity': 1,
+                  'raster-contrast': 0,
+                  'raster-saturation': 0,
+                },
+              },
+            ],
+          };
+        }
+
+        function buildSimpleVectorStyle(pmtilesUrl) {
+          return {
+            version: 8,
+            sources: {
+              pm: {
+                type: 'vector',
+                url: pmtilesUrl,
+              },
+            },
+            layers: [
+              {
+                id: 'bg',
+                type: 'background',
+                paint: { 'background-color': '#0f131b' },
+              },
+              {
+                id: 'water-fill',
+                type: 'fill',
+                source: 'pm',
+                'source-layer': 'water',
+                paint: {
+                  'fill-color': '#29476b',
+                  'fill-opacity': 0.9,
+                },
+              },
+              {
+                id: 'landcover-fill',
+                type: 'fill',
+                source: 'pm',
+                'source-layer': 'landcover',
+                paint: {
+                  'fill-color': '#263b2f',
+                  'fill-opacity': 0.6,
+                },
+              },
+              {
+                id: 'roads-line',
+                type: 'line',
+                source: 'pm',
+                'source-layer': 'roads',
+                paint: {
+                  'line-color': '#d8dde6',
+                  'line-width': [
+                    'interpolate',
+                    ['linear'],
+                    ['zoom'],
+                    6,
+                    0.2,
+                    10,
+                    1.2,
+                    14,
+                    2.8,
+                  ],
+                },
+              },
+              {
+                id: 'boundaries-line',
+                type: 'line',
+                source: 'pm',
+                'source-layer': 'boundary',
+                paint: {
+                  'line-color': '#8796b2',
+                  'line-width': 0.8,
+                  'line-dasharray': [3, 2],
+                },
+              },
+              {
+                id: 'labels',
+                type: 'symbol',
+                source: 'pm',
+                'source-layer': 'place',
+                layout: {
+                  'text-field': ['coalesce', ['get', 'name:de'], ['get', 'name'], ''],
+                  'text-size': [
+                    'interpolate',
+                    ['linear'],
+                    ['zoom'],
+                    5,
+                    10,
+                    10,
+                    12,
+                    14,
+                    16,
+                  ],
+                },
+                paint: {
+                  'text-color': '#f3f7ff',
+                  'text-halo-color': '#18202c',
+                  'text-halo-width': 1,
+                },
+              },
+            ],
+          };
+        }
+
+        function applyCustomStyle() {
+          if (!map || !pmtilesInstance) {
+            setStatus('Bitte zuerst eine PMTiles-Datei laden.', 'error');
+            return;
+          }
+
+          try {
+            if (!currentPmtilesStyleUrl) {
+              throw new Error('Keine PMTiles-URL vorhanden. Datei neu laden.');
+            }
+
+            const style = JSON.parse(styleEditor.value);
+            const serialized = JSON.stringify(style).replaceAll('pmtiles://LOCAL_PM', currentPmtilesStyleUrl);
+            map.setStyle(JSON.parse(serialized));
+            setStatus('Custom-Style angewendet.', 'success');
+          } catch (error) {
+            setStatus(`Style-JSON fehlerhaft: ${error.message}`, 'error');
+          }
+        }
+
+        openBtn.addEventListener('click', () => {
+          const file = fileInput.files && fileInput.files[0];
+          openPMTiles(file);
+        });
+
+        applyStyleBtn.addEventListener('click', applyCustomStyle);
+
+        fileInput.addEventListener('change', () => {
+          if (fileInput.files && fileInput.files[0]) {
+            setStatus(`Ausgewählt: ${fileInput.files[0].name}`, 'info');
+          }
+        });
+
+        dropzone.addEventListener('dragover', (event) => {
+          event.preventDefault();
+          dropzone.classList.add('dragover');
+        });
+
+        dropzone.addEventListener('dragleave', () => {
+          dropzone.classList.remove('dragover');
+        });
+
+        dropzone.addEventListener('drop', (event) => {
+          event.preventDefault();
+          dropzone.classList.remove('dragover');
+
+          if (!event.dataTransfer || !event.dataTransfer.files.length) return;
+          const file = event.dataTransfer.files[0];
+
+          if (!file.name.toLowerCase().endsWith('.pmtiles')) {
+            setStatus('Bitte eine Datei mit Endung .pmtiles verwenden.', 'error');
+            return;
+          }
+
+          const transfer = new DataTransfer();
+          transfer.items.add(file);
+          fileInput.files = transfer.files;
+          setStatus(`Ausgewählt (Drag&Drop): ${file.name}`, 'info');
+        });
+
+        window.addEventListener('beforeunload', cleanupOldFile);
+      })();
+    </script>
+  </body>
+</html>
